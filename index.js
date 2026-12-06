@@ -8,7 +8,7 @@ const Config = {
     EXAM_API: cleanUrl(process.env.COLLEGE_EXAM_API),
     RESEND_API_KEY: process.env.RESEND_API_KEY,
     EMAIL_TO: process.env.EMAIL_TO,
-    EMAIL_FROM: process.env.EMAIL_FROM,
+    EMAIL_FROM: cleanEmail(process.env.EMAIL_FROM),
     MONGO_URI: process.env.MONGO_URI,
     // Strict comparison for the string "true"
     TEST_MODE: process.env.TEST_MODE === 'true',
@@ -29,6 +29,18 @@ const HEARTBEAT_TIMEZONE = 'Asia/Kolkata';
 
 function cleanUrl(url) {
     return url ? url.replace(/['"\s]/g, '') : '';
+}
+
+function cleanEmail(email) {
+    return email ? email.replace(/['"]/g, '').trim() : '';
+}
+
+function parseRecipients(value) {
+    if (!value) return [];
+    return value
+        .split(',')
+        .map(cleanEmail)
+        .filter(Boolean);
 }
 
 class TimeFilterStrategy {
@@ -274,10 +286,15 @@ class NoticeMonitor {
     }
 
     async _dispatchEmail(subject, html) {
+        const recipients = parseRecipients(Config.EMAIL_TO);
+        if (recipients.length === 0) {
+            throw new Error('No valid recipients parsed from EMAIL_TO — check the env var/secret value.');
+        }
+
         try {
             const { data, error } = await this.resend.emails.send({
                 from: Config.EMAIL_FROM,
-                to: [Config.EMAIL_TO],
+                to: recipients,
                 subject,
                 html
             });
@@ -315,4 +332,4 @@ if (require.main === module) {
     monitor.run();
 }
 
-module.exports = { NoticeMonitor, ContentFilterStrategy, TimeFilterStrategy, MongoPersistenceStrategy, Config };
+module.exports = { NoticeMonitor, ContentFilterStrategy, TimeFilterStrategy, MongoPersistenceStrategy, Config, cleanEmail, parseRecipients };
