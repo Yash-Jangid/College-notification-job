@@ -83,6 +83,7 @@ jobs:
           MONGO_URI: ${{ secrets.MONGO_URI }}
           TEST_MODE: ${{ secrets.TEST_MODE || 'false' }}
           SEED_MODE: ${{ secrets.SEED_MODE || 'false' }}
+          HEARTBEAT_EMAIL: ${{ secrets.HEARTBEAT_EMAIL || 'true' }}
           NOTICE_AGE_LIMIT_HOURS: ${{ secrets.NOTICE_AGE_LIMIT_HOURS || '24' }}
           COLLEGE_NEWS_API: ${{ secrets.COLLEGE_NEWS_API }}
           COLLEGE_EXAM_API: ${{ secrets.COLLEGE_EXAM_API }}

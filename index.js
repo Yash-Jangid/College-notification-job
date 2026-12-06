@@ -13,8 +13,19 @@ const Config = {
     // Strict comparison for the string "true"
     TEST_MODE: process.env.TEST_MODE === 'true',
     SEED_MODE: process.env.SEED_MODE === 'true',
+    HEARTBEAT_EMAIL: String(process.env.HEARTBEAT_EMAIL ?? 'true').trim().toLowerCase() !== 'false',
     NOTICE_AGE_LIMIT_HOURS: parseInt(process.env.NOTICE_AGE_LIMIT_HOURS || '24', 10)
 };
+
+const EMAIL_SUBJECTS = {
+    TEST_PREFIX: '[TEST] ',
+    CRITICAL: '🚨 CRITICAL: 6th Sem Exam Notice Detected!',
+    NEW_NOTICES: '📢 New College Notice(s) Released',
+    HEARTBEAT: '✅ College Monitor: No New Notices'
+};
+
+const COLLEGE_BASE_URL = 'https://ecajmer.ac.in';
+const HEARTBEAT_TIMEZONE = 'Asia/Kolkata';
 
 function cleanUrl(url) {
     return url ? url.replace(/['"\s]/g, '') : '';
@@ -120,33 +131,20 @@ class NoticeMonitor {
             }
 
             if (Config.SEED_MODE) {
-                console.log('🌱 SEED MODE ACTIVE: Populating database baseline...');
-                const noticesToSeed = uniqueNotices.filter(n => !this.persistence.existingIds.has(String(n.id)));
-
-                if (noticesToSeed.length > 0) {
-                    await this.persistence.saveSentNotices(noticesToSeed);
-                    console.log(`✅ Seeding Complete. ${noticesToSeed.length} baseline records created.`);
-                } else {
-                    console.log('✅ Baseline already exists. No new records to seed.');
-                }
+                await this._handleSeedMode(uniqueNotices);
                 return;
             }
 
             const relevantNotices = await this.applyFilters(uniqueNotices);
-
             if (relevantNotices.length > 0) {
-                // We send email for ALL new notices, but subject line differs
-                await this.sendEmail(relevantNotices);
-
-                if (this.persistence && !Config.TEST_MODE) {
-                    await this.persistence.saveSentNotices(relevantNotices);
-                } else if (Config.TEST_MODE) {
-                    console.log('⚠️ TEST MODE: Not saving to DB.');
-                }
-            } else {
-                console.log('✅ No new notices to process.');
+                await this._handleRelevantNotices(relevantNotices);
+                return;
             }
 
+            console.log('✅ No new notices to process.');
+            if (Config.HEARTBEAT_EMAIL) {
+                await this.sendHeartbeatEmail(uniqueNotices.length);
+            }
         } catch (error) {
             console.error('❌ Critical Error:', error.message);
             process.exit(1);
@@ -154,6 +152,33 @@ class NoticeMonitor {
             if (this.persistence) {
                 await this.persistence.cleanup();
             }
+        }
+    }
+
+    async _handleSeedMode(uniqueNotices) {
+        console.log('🌱 SEED MODE ACTIVE: Populating database baseline...');
+        const noticesToSeed = uniqueNotices.filter(n => !this.persistence.existingIds.has(String(n.id)));
+
+        if (noticesToSeed.length === 0) {
+            console.log('✅ Baseline already exists. No new records to seed.');
+            return;
+        }
+
+        await this.persistence.saveSentNotices(noticesToSeed);
+        console.log(`✅ Seeding Complete. ${noticesToSeed.length} baseline records created.`);
+    }
+
+    async _handleRelevantNotices(relevantNotices) {
+        // We send email for ALL new notices, but subject line differs
+        await this.sendEmail(relevantNotices);
+
+        if (this.persistence && !Config.TEST_MODE) {
+            await this.persistence.saveSentNotices(relevantNotices);
+            return;
+        }
+
+        if (Config.TEST_MODE) {
+            console.log('⚠️ TEST MODE: Not saving to DB.');
         }
     }
 
@@ -190,42 +215,71 @@ class NoticeMonitor {
         const contentFilter = new ContentFilterStrategy(); // Used for classification now
         let hasCritical = false;
 
-        const noticeHtmlPromises = notices.map(async n => {
-            const isCritical = await contentFilter.check(n);
+        const noticeCards = await Promise.all(notices.map(async notice => {
+            const isCritical = await contentFilter.check(notice);
             if (isCritical) hasCritical = true;
+            return this._buildNoticeCard(notice, isCritical);
+        }));
 
-            const borderColor = isCritical ? '#ef4444' : '#3b82f6'; // Red vs Blue
-            const bgColor = isCritical ? '#fef2f2' : '#eff6ff';
-            const titleColor = isCritical ? '#991b1b' : '#1e40af';
-            const btnColor = isCritical ? '#dc2626' : '#2563eb';
+        const prefix = Config.TEST_MODE ? EMAIL_SUBJECTS.TEST_PREFIX : '';
+        const subject = `${prefix}${hasCritical ? EMAIL_SUBJECTS.CRITICAL : EMAIL_SUBJECTS.NEW_NOTICES}`;
+        const html = `
+            <h2>${hasCritical ? '⚠️ Important Exam Notice Found' : 'ℹ️ New Notices'}</h2>
+            ${Config.TEST_MODE ? '<p style="color:orange;">This is a TEST run searching past data.</p>' : ''}
+            ${noticeCards.join('')}
+        `;
 
-            return `
+        await this._dispatchEmail(subject, html);
+    }
+
+    async sendHeartbeatEmail(totalFetched) {
+        const now = new Date();
+        const istTime = now.toLocaleString('en-IN', { timeZone: HEARTBEAT_TIMEZONE });
+        const prefix = Config.TEST_MODE ? EMAIL_SUBJECTS.TEST_PREFIX : '';
+        const subject = `${prefix}${EMAIL_SUBJECTS.HEARTBEAT}`;
+        const modeLabel = Config.TEST_MODE ? 'TEST' : 'PRODUCTION';
+
+        const html = `
+            <div style="border: 2px solid #10b981; background-color: #ecfdf5; padding: 15px; border-radius: 8px;">
+                <h2 style="margin: 0 0 10px 0; color: #065f46;">✅ College Notice Monitor Status: Healthy</h2>
+                <p>The scheduled check completed successfully and found <strong>no new notices</strong> matching the current filters.</p>
+                <ul style="color: #374151; line-height: 1.6;">
+                    <li><strong>Mode:</strong> ${modeLabel}</li>
+                    <li><strong>Total Notices Scanned:</strong> ${totalFetched}</li>
+                    <li><strong>Lookback Window:</strong> ${Config.NOTICE_AGE_LIMIT_HOURS} hours</li>
+                    <li><strong>Checked At (IST):</strong> ${istTime}</li>
+                    <li><strong>Checked At (UTC):</strong> ${now.toISOString()}</li>
+                </ul>
+            </div>
+        `;
+
+        await this._dispatchEmail(subject, html);
+    }
+
+    _buildNoticeCard(notice, isCritical) {
+        const borderColor = isCritical ? '#ef4444' : '#3b82f6'; // Red vs Blue
+        const bgColor = isCritical ? '#fef2f2' : '#eff6ff';
+        const titleColor = isCritical ? '#991b1b' : '#1e40af';
+        const btnColor = isCritical ? '#dc2626' : '#2563eb';
+
+        return `
             <div style="border: 2px solid ${borderColor}; background-color: ${bgColor}; padding: 15px; margin-bottom: 15px; border-radius: 8px;">
-                <h3 style="margin: 0 0 10px 0; color: ${titleColor};">${isCritical ? '🚨 ' : ''}${n.title}</h3>
-                <p><strong>Date:</strong> ${n.date} <span style="color: #666;">(ID: ${n.id})</span></p>
-                <a href="https://ecajmer.ac.in/${n.content}" style="background-color: ${btnColor}; color: white; padding: 10px 15px; text-decoration: none; border-radius: 5px; font-weight: bold;">
+                <h3 style="margin: 0 0 10px 0; color: ${titleColor};">${isCritical ? '🚨 ' : ''}${notice.title}</h3>
+                <p><strong>Date:</strong> ${notice.date} <span style="color: #666;">(ID: ${notice.id})</span></p>
+                <a href="${COLLEGE_BASE_URL}/${notice.content}" style="background-color: ${btnColor}; color: white; padding: 10px 15px; text-decoration: none; border-radius: 5px; font-weight: bold;">
                     DOWNLOAD PDF
                 </a>
             </div>
-            `;
-        });
+        `;
+    }
 
-        const noticeHtml = (await Promise.all(noticeHtmlPromises)).join('');
-
-        const subject = hasCritical
-            ? `${Config.TEST_MODE ? '[TEST] ' : ''}🚨 CRITICAL: 6th Sem Exam Notice Detected!`
-            : `${Config.TEST_MODE ? '[TEST] ' : ''}📢 New College Notice(s) Released`;
-
+    async _dispatchEmail(subject, html) {
         try {
             const { data, error } = await this.resend.emails.send({
                 from: Config.EMAIL_FROM,
                 to: [Config.EMAIL_TO],
-                subject: subject,
-                html: `
-                    <h2>${hasCritical ? '⚠️ Important Exam Notice Found' : 'ℹ️ New Notices'}</h2>
-                    ${Config.TEST_MODE ? '<p style="color:orange;">This is a TEST run searching past data.</p>' : ''}
-                    ${noticeHtml}
-                `
+                subject,
+                html
             });
 
             if (error) {

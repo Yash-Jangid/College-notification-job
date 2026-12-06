@@ -24,7 +24,8 @@ const MOCK_NOTICES = {
             date: new Date().toISOString(),
             content: 'download/back_i_sem.pdf'
         }
-    ]
+    ],
+    NO_NEW_NOTICES: []
 };
 
 // MOCK STRATEGIES
@@ -78,6 +79,12 @@ class MockMonitor extends NoticeMonitor {
 
         console.log(`   - Subject: ${subject}`);
     }
+
+    // OVERRIDE sendHeartbeatEmail to avoid spamming real email
+    async sendHeartbeatEmail(totalFetched) {
+        console.log(`💚 [MOCK HEARTBEAT EMAIL] Scanned ${totalFetched} notice(s), 0 new notices.`);
+        console.log('   - Subject: ✅ College Monitor: No New Notices');
+    }
 }
 
 async function runSimulation() {
@@ -91,6 +98,10 @@ async function runSimulation() {
     // 2. BEST CASE: Target notice found
     const bestCase = new MockMonitor('BEST_CASE');
     await bestCase.run();
+
+    // 3. NO NEW NOTICES: Heartbeat email check
+    const noNewNotices = new MockMonitor('NO_NEW_NOTICES');
+    await noNewNotices.run();
 }
 
 runSimulation();

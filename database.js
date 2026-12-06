@@ -6,6 +6,8 @@ const noticeSchema = new mongoose.Schema({
     date: { type: String, required: true },
     url: { type: String },
     sentAt: { type: Date, default: Date.now }
+}, {
+    timestamps: { createdAt: true, updatedAt: false }
 });
 
 const Notice = mongoose.model('Notice', noticeSchema);
